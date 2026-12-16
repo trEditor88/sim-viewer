@@ -7,6 +7,7 @@
 <!-- 시뮬 뷰어 v2 (벡터). HEO Works 디자인 시스템 v2(heo-tokens.css·heo-base.css, 원본 D:\AI_HEO\design\) + 기준 화면 design\견본_뷰어.html.
      엔진(sim/engine, axum) HTTP API 를 0.8초마다 읽는다(데모는 0.3초). 엔진이 없으면 같은 모양의 데이터를 만드는 데모 마을이 돈다.
      엔진 API: GET /api/state · GET /api/resident/{id} · GET /api/events?since=n · POST /api/god {text} · POST /api/speed {x}
+               되감기: GET /api/saves · POST /api/rewind {day|slot} · POST /api/slot {name} (12/17, 옛 엔진엔 없음)
      지도: 엔진 좌표(0~1000 x 0~600)의 '장소 안 상대 위치(u,v)'만 가져와 아래 LOTS 칸에 다시 놓는다(이름표 띠 아래, 배율 하한 0.8). -->
 <script>(function(){var m="light";try{m=JSON.parse(localStorage.getItem("simv2:theme")||'"light"')}catch(e){}if(["light","dark","auto"].indexOf(m)<0)m="light";document.documentElement.dataset.theme=m})()</script>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -54,6 +55,29 @@ body { overflow-x: clip; }
 .selring { fill: none; stroke: var(--accent); stroke-width: calc(2.5px / var(--k, 1)); pointer-events: none; transition: transform var(--move, .8s) linear; }
 .pinlbl { pointer-events: none; font: var(--fw-semibold) calc(13px / var(--k, 1))/1 var(--font-sans); fill: var(--accent); paint-order: stroke; stroke: var(--map-halo); stroke-width: calc(4px / var(--k, 1)); stroke-linejoin: round; transition: transform var(--move, .8s) linear; }
 .nightveil { fill: #000; pointer-events: none; transition: opacity 1s; }
+.trail { fill: none; stroke: var(--accent); stroke-width: calc(2px / var(--k, 1)); stroke-dasharray: calc(5px / var(--k, 1)) calc(4px / var(--k, 1)); stroke-linecap: round; stroke-linejoin: round; opacity: .55; pointer-events: none; }
+.trailpt { fill: var(--accent); opacity: .45; pointer-events: none; }
+
+/* ---- 따라가기 띠(지도 위) ---- */
+.followbar { display: flex; align-items: center; gap: var(--sp-2) var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) var(--sp-4); min-height: 52px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: var(--fs-callout); }
+.followbar[hidden] { display: none; }
+.followbar b { font-weight: var(--fw-semibold); }
+.followbar .fwhat { color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }
+.followbar .acts { margin-left: auto; display: flex; gap: var(--sp-1); }
+
+/* ---- 숨진·떠난 주민 ---- */
+.row.gone { opacity: .62; }
+.row.gone .who { text-decoration: line-through; text-decoration-color: var(--text-3); }
+.gonebox { background: var(--bg-subtle); border-radius: var(--r-md); padding: var(--sp-3); font-size: var(--fs-callout); margin-top: var(--sp-3); }
+.gonebox b { font-weight: var(--fw-semibold); }
+
+/* ---- 되감기 창 ---- */
+.rwsec h4 { font-size: var(--fs-meta); font-weight: var(--fw-semibold); color: var(--text-2); margin: var(--sp-4) 0 var(--sp-2); }
+.rwsec .chips { max-height: 132px; overflow: auto; }
+.rwrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
+.rwask { background: var(--accent-soft); border-radius: var(--r-md); padding: var(--sp-3); font-size: var(--fs-callout); margin-top: var(--sp-3); }
+.rwask[hidden] { display: none; }
+.rwask .acts { margin-top: var(--sp-2); }
 
 .side { display: flex; flex-direction: column; border-left: 1px solid var(--line); height: clamp(560px, 72vh, 900px); background: var(--bg); min-width: 0; }
 .find { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
@@ -167,13 +191,14 @@ dialog.dialog::backdrop { background: var(--scrim); }
 
 <main class="stage">
   <div class="mapwrap">
+    <div class="followbar" id="followBar" hidden></div>
     <div class="mapbox" id="mapbox"><svg id="map" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet" role="img" aria-label="동네 지도. 점을 누르면 그 주민 수첩이 열리고, 빈 건물을 누르면 그곳 사람만 목록에 남음(키보드는 오른쪽 주민 목록·찾기로 같은 일을 함)"></svg></div>
     <div class="mapfoot"><div class="legend" id="legend"></div><button class="btn btn-quiet btn-sm" id="onlySel" aria-pressed="false" title="고른 주민과 관심 주민만 진하게">관심만</button></div>
   </div>
   <aside class="side" aria-label="주민">
     <div class="find">
       <div class="field"><label for="q">주민 찾기 <span class="t-2 num" id="pcount"></span></label><input class="input" id="q" type="search" placeholder="이름이나 직업" autocomplete="off"></div>
-      <div class="field"><label for="tier">층</label><select class="select" id="tier"><option value="">전체</option><option value="haiku">Haiku 핵심</option><option value="qwen">Qwen 조연</option><option value="e4b">E4B 엑스트라</option><option value="e2b">E2B 잡담</option></select></div>
+      <div class="field"><label for="tier">층</label><select class="select" id="tier"><option value="">전체</option><option value="haiku">Haiku 핵심</option><option value="qwen">Qwen 조연</option><option value="e4b">E4B 엑스트라</option><option value="e2b">E2B 잡담</option><option value="gone">숨짐·떠남</option></select></div>
     </div>
     <div class="findbar" id="placeBar" hidden></div>
     <div class="list" id="list"></div>
@@ -190,7 +215,7 @@ dialog.dialog::backdrop { background: var(--scrim); }
     <div id="logpanel" role="tabpanel" tabindex="0" class="logbox"><div id="lore"></div><ul class="log" id="log"></ul></div>
   </div>
   <div class="pane">
-    <div class="pane-head"><h2>신의 콘솔</h2></div>
+    <div class="pane-head"><h2>신의 콘솔</h2><button type="button" class="btn btn-secondary btn-sm" id="rwBtn" style="margin-left:auto" aria-haspopup="dialog">되감기·갈림길</button></div>
     <div class="quick" role="group" aria-label="자주 쓰는 명령" id="quick"></div>
     <form class="cmd" id="cmdForm"><input class="input" id="cmdIn" placeholder="마을에 내릴 명령" aria-label="명령" autocomplete="off" maxlength="200"><button class="btn">보내기</button></form>
     <p class="hint" id="cmdNote"></p>
@@ -210,6 +235,23 @@ dialog.dialog::backdrop { background: var(--scrim); }
     <div class="acts"><button type="button" class="btn btn-secondary" id="demoBtn">데모로</button><button type="submit" class="btn" id="connectBtn">연결</button></div>
   </form>
 </dialog>
+<dialog class="dialog" id="rwDlg">
+  <form method="dialog" id="rwForm">
+    <h3>되감기·갈림길</h3>
+    <p class="hint" id="rwState">엔진이 매일 아침 6시에 세계를 남겨 둬(14일치). 되감으면 지금 세계는 ‘갈래’ 슬롯으로 남아서 다시 돌아올 수 있어.</p>
+    <div class="rwask" id="rwAsk" hidden></div>
+    <div class="rwsec">
+      <h4>지금 세계를 슬롯으로 저장</h4>
+      <div class="rwrow"><input class="input" id="rwName" placeholder="슬롯 이름(한글·숫자·_)" maxlength="30" autocomplete="off" aria-label="슬롯 이름"><button type="button" class="btn btn-secondary" id="rwSave">저장</button></div>
+      <h4>아침 6시로 되감기</h4>
+      <div class="chips" id="rwDays"></div>
+      <h4>슬롯·갈래 불러오기</h4>
+      <div class="chips" id="rwSlots"></div>
+    </div>
+    <p class="error" id="rwErr" hidden></p>
+    <div class="acts"><button type="submit" class="btn btn-secondary">닫기</button></div>
+  </form>
+</dialog>
 <div class="toastbox"><div class="toast" id="toast" role="status"></div></div>
 
 <script>
@@ -226,6 +268,14 @@ const TIER_R={haiku:8,qwen:7,e4b:5.5,e2b:4.5,opus:8};
 const NEED_KEYS=[['배고픔','배고픔'],['잠','졸림'],['사회','외로움'],['재미','심심함'],['돈걱정','돈 걱정']];
 const BIG5=[['O','개방성'],['C','성실성'],['E','외향성'],['A','친화성'],['N','신경성']];
 const KIND={talk:'대화',diary:'일기',judge:'판관',god:'명령',event:'알림'};
+/* 숨짐·떠남: 엔진 gone 글("24일차 숨짐: 장면" / "30일차 섬을 떠남"). 죽음 낱말은 엔진 is_death 와 같게 */
+const DEATH_WORDS=['숨짐','숨지','숨졌','숨을','죽','사망','살해','사고','목숨','뛰어내','자살','익사','추락','떨어져'];
+function goneOf(r){
+  const g=r&&r.gone;if(!g)return null;const s=String(g),m=/^(\d+)일차\s*([\s\S]*)$/.exec(s);
+  const dead=DEATH_WORDS.some(k=>s.includes(k));let why=(m?m[2]:s).replace(/^숨짐:\s*/,'').trim();
+  return {dead,day:m?num(m[1]):0,why:why.slice(0,120),label:dead?'숨짐':'섬 떠남'};
+}
+const isGone=r=>!!(r&&r.gone);
 const store={get(k,d){try{const v=localStorage.getItem('simv2:'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('simv2:'+k,JSON.stringify(v))}catch{}}};
 
 /* =========================================================
@@ -272,6 +322,10 @@ class Demo{
         secret:tier==='haiku'?this.pick(['빚이 조금 있다','섬을 떠날 생각 중','옛 연인이 이 동네에 산다','가게를 접을까 고민 중']):'',
         place:'home',x:hx,y:hy,needs:{배고픔:.2,잠:.1,사회:.5,재미:.5,돈걱정:Math.round(this.f()*60)/100},lines:[],memories:[]});
     }
+    // 숨진·떠난 주민 보기용(엔진 gone 과 같은 글 모양)
+    const old=this.R.filter(r=>r.age>=60&&r.tier!=='haiku'),young=this.R.filter(r=>r.age>=20&&r.age<40&&r.tier!=='haiku');
+    if(old.length)old[old.length-1].gone='1일차 숨짐: 새벽 방파제에서 발을 헛디뎌 바다에 빠짐';
+    if(young.length)young[young.length-1].gone='1일차 섬을 떠남';
   }
   push(kind,text,model,who){this.n++;this.log.push({n:this.n,day:this.day,minute:this.minute,kind,text,model,who});if(this.log.length>2000)this.log.shift()}
   goto(r,pid){
@@ -283,6 +337,7 @@ class Demo{
     this.minute+=10;if(this.minute>=1440){this.minute=0;this.day++;this.festival=false}
     const h=this.minute/60,rain=this.weather==='비';
     for(const r of this.R){   // 일과 (엔진 plan_system 과 같은 규칙)
+      if(r.gone)continue;   // 숨지거나 떠난 사람은 안 움직임(엔진 Mind.gone)
       let t;
       if(h<6.5||h>=22.5)t='home';
       else if(this.weather==='태풍'&&this.f()<.85)t='home';
@@ -350,7 +405,7 @@ class Demo{
   }
   async state(){
     return {day:this.day,minute:this.minute,weather:this.festival?this.weather+' · 축제 중':this.weather,speed:this.speedX,talk_queue:0,talk_dropped:0,places:PLACES,lore:this.lore,night:{day:this.day,diary_left:0,diaries:0,judge_sent:false,judge_done:true,holding:false},
-      residents:this.R.map(r=>({id:r.id,name:r.name,age:r.age,job:r.job,tier:r.tier,place:r.place,x:r.x,y:r.y,needs:{...r.needs},importance:r.importance,big5:r.big5,genius:r.genius,mood:'평온',lines:[...r.lines],memories:r.memories.slice(0,8),rumor:r.rumor||null,diary:r.diary?r.diary[1]:null}))};
+      residents:this.R.map(r=>({id:r.id,name:r.name,age:r.age,job:r.job,tier:r.tier,place:r.place,x:r.x,y:r.y,needs:{...r.needs},importance:r.importance,big5:r.big5,genius:r.genius,mood:'평온',lines:[...r.lines],memories:r.memories.slice(0,8),rumor:r.rumor||null,diary:r.diary?r.diary[1]:null,gone:r.gone||null}))};
   }
   async events(since){return this.log.filter(e=>e.n>since)}
   async detail(id){const r=this.R.find(x=>x.id===id);if(!r)return null;const{x,y,...rest}=r;return JSON.parse(JSON.stringify(rest))}
@@ -381,6 +436,9 @@ class Engine{
   async detail(id){const d=await this.j('/api/resident/'+encodeURIComponent(id));return d&&d.error?null:d}
   speed(x){return this.j('/api/speed',{x})}
   god(text){return this.j('/api/god',{text},210000)}   // 엔진이 두뇌 해석을 최대 200초 기다림
+  saves(){return this.j('/api/saves')}
+  rewind(o){return this.j('/api/rewind',o,30000)}
+  slot(name){return this.j('/api/slot',{name},30000)}
 }
 
 
@@ -388,7 +446,8 @@ class Engine{
    화면 상태
    ========================================================= */
 const A={src:null,live:false,S:null,byId:{},events:[],since:0,sel:store.get('sel',null),filter:'all',placeF:null,
-  pins:new Set(store.get('pins',[])),onlySel:false,speed:1,lastSpeed:1,talkUntil:Object.create(null),detail:Object.create(null),lastT:null,speedHold:0,sending:false,loreLast:'',detailAt:0,timer:null,busy:false,gods:[],fails:0};
+  pins:new Set(store.get('pins',[])),onlySel:false,speed:1,lastSpeed:1,talkUntil:Object.create(null),detail:Object.create(null),lastT:null,speedHold:0,sending:false,loreLast:'',detailAt:0,timer:null,busy:false,gods:[],fails:0,
+  follow:store.get('follow',null),trail:Object.create(null)};   // trail: 주민마다 장소가 바뀐 기록(뷰어를 연 뒤부터, 30개)
 const TIER_LABEL={haiku:'Haiku 핵심',qwen:'Qwen 조연',e4b:'E4B 엑스트라',e2b:'E2B 잡담',opus:'Opus 판관'};
 const TIER_SHORT={haiku:'Haiku',qwen:'Qwen',e4b:'E4B',e2b:'E2B',opus:'Opus'};
 const tierOf=t=>own(TIER_SHORT,t)?t:'e2b';
@@ -418,7 +477,7 @@ $('#speeds').onclick=e=>{const b=e.target.closest('button');if(b)setSpeed(+b.dat
 function paintTop(){
   const S=A.S;if(!S)return;
   $('#clock').textContent=`${num(S.day)}일차 ${hm(S.minute)}`;
-  const out=S.residents.filter(r=>r.place!=='home').length,N=S.night||{};
+  const out=S.residents.filter(r=>r.place!=='home'&&!isGone(r)).length,N=S.night||{};
   let extra='';
   if(N.holding)extra=` · <span class="wait">새벽 정리 중 · 일기 ${num(N.diary_left)}편 남음${N.judge_sent&&!N.judge_done?' · 판관 읽는 중':''}</span>`;
   else if(A.live)extra=` · AI 대화 대기 <span class="num">${num(S.talk_queue)}</span>`+(S.talk_dropped?` · 건너뜀 <span class="num">${num(S.talk_dropped)}</span>`:'');
@@ -456,7 +515,7 @@ el('rect',{x:340,y:20,width:12,height:560,rx:6,fill:'var(--map-road)'},svg);
 el('rect',{x:352,y:150,width:520,height:12,rx:6,fill:'var(--map-road)'},svg);
 el('rect',{x:766,y:370,width:30,height:12,fill:'var(--map-road)'},svg);
 for(let x=0;x<1000;x+=40)el('line',{x1:x,y1:0,x2:x,y2:620,stroke:'var(--map-grid)'},svg);
-const gLots=el('g',{},svg),gTalk=el('g',{},svg),gDots=el('g',{},svg),gTop=el('g',{},svg),gLbl=el('g',{},svg),gPin=el('g',{},svg);
+const gLots=el('g',{},svg),gTrail=el('g',{},svg),gTalk=el('g',{},svg),gDots=el('g',{},svg),gTop=el('g',{},svg),gLbl=el('g',{},svg),gPin=el('g',{},svg);
 const selring=el('circle',{class:'selring',r:0,cx:0,cy:0,style:'display:none'},gTop);
 const veil=el('rect',{class:'nightveil',x:0,y:0,width:1000,height:620,opacity:0},svg);
 let K=1,lots=Object.create(null),lotKey='';
@@ -499,11 +558,13 @@ new ResizeObserver(fit).observe(svg);
 function paintMap(noAnim){
   const S=A.S;if(!S)return;
   buildLots(S.places);
-  const cnt=Object.create(null);for(const r of S.residents)cnt[r.place]=(cnt[r.place]||0)+1;
+  const cnt=Object.create(null);for(const r of S.residents)if(!isGone(r))cnt[r.place]=(cnt[r.place]||0)+1;
+  const fo=A.follow&&A.byId[A.follow]&&!isGone(A.byId[A.follow])?A.follow:null;   // 따라가던 사람이 숨지면 지도는 평소대로(띠엔 숨짐 표시)
   let changed=false;for(const id in lots){const n=cnt[id]||0;if(lots[id].n!==n){lots[id].n=n;changed=true}lots[id].rect.classList.toggle('on',A.placeF===id)}
   if(changed)fitLabels();
   const now=num(S.day)*1440+num(S.minute),seen=new Set(),fresh=[];
   for(const r of S.residents){
+    if(isGone(r))continue;   // 숨지거나 떠난 사람은 지도에서 뺌(목록·수첩엔 남김)
     const t=tierOf(r.tier);let d=dots[r.id];
     if(!d){d=el('circle',{class:'dot',fill:`var(--tier-${t})`,cx:0,cy:0,'data-id':r.id},gDots);d._t=t;dots[r.id]=d;fresh.push(d);d.style.transition='none'}
     else if(d._t!==t){d._t=t;d.setAttribute('fill',`var(--tier-${t})`)}
@@ -511,7 +572,7 @@ function paintMap(noAnim){
     const [x,y]=dotXY(r);d._x=x;d._y=y;
     if(noAnim)d.style.transition='none';
     d.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;d.setAttribute('r',(R[t]/K).toFixed(2));
-    d.classList.toggle('dim',A.onlySel&&A.sel!==r.id&&!A.pins.has(r.id));
+    d.classList.toggle('dim',fo?fo!==r.id:A.onlySel&&A.sel!==r.id&&!A.pins.has(r.id));
     const talking=(A.talkUntil[r.id]||0)>now;let ring=rings[r.id];
     if(talking&&!ring){ring=rings[r.id]=el('circle',{class:'talkring',cx:0,cy:0},gTalk)}
     if(!talking&&ring){ring.remove();delete rings[r.id];ring=null}
@@ -532,6 +593,20 @@ function paintMap(noAnim){
     if(!t){t=pinEls[id]=el('text',{class:'pinlbl','text-anchor':'middle',x:0},gPin);t.style.transition='none';t.style.transform=d.style.transform;requestAnimationFrame(()=>t.style.transition='')}
     if(t.textContent!==r.name)t.textContent=r.name;t.setAttribute('y',((R[d._t]+16)/K).toFixed(1));
     if(noAnim)t.style.transition='none';t.style.transform=d.style.transform}
+  paintTrail(fo);
+}
+/* 따라가기: 다닌 장소를 점선으로 잇고, 폰처럼 지도가 옆으로 넘치면 그 사람이 보이게 지도를 민다 */
+function paintTrail(fo){
+  const r=fo&&A.byId[fo],T=fo?(A.trail[fo]||[]).slice(-9):[];if(r&&T.length&&T[T.length-1].place===r.place)T.pop();   // 지금 자리는 점으로 잇기
+  const pts=T.map(p=>{const o=lotOf(p.place);return o?[o.x+o.w/2,o.y+o.h/2+8/K]:null}).filter(Boolean);
+  if(r&&dots[fo])pts.push([dots[fo]._x,dots[fo]._y]);
+  const key=fo+'|'+K+'|'+pts.map(p=>p[0].toFixed(0)+','+p[1].toFixed(0)).join(' ');
+  if(key===paintTrail.k)return;paintTrail.k=key;gTrail.innerHTML='';
+  if(pts.length<2)return;
+  el('polyline',{class:'trail',points:pts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')},gTrail);
+  for(const p of pts.slice(0,-1))el('circle',{class:'trailpt',cx:p[0].toFixed(1),cy:p[1].toFixed(1),r:(3/K).toFixed(2)},gTrail);
+  const mb=$('#mapbox'),d=dots[fo];
+  if(d&&mb.scrollWidth>mb.clientWidth+4){const x=d._x/1000*mb.scrollWidth,l=mb.scrollLeft;if(x<l+40||x>l+mb.clientWidth-40)mb.scrollTo({left:Math.max(0,x-mb.clientWidth/2),behavior:'smooth'})}
 }
 svg.addEventListener('click',ev=>{
   if(!A.S)return;
@@ -546,9 +621,10 @@ svg.addEventListener('click',ev=>{
 });
 $('#onlySel').onclick=()=>{A.onlySel=!A.onlySel;$('#onlySel').setAttribute('aria-pressed',String(A.onlySel));paintMap()};
 function paintLegend(){
-  const c={};for(const r of A.S?.residents||[]){const t=tierOf(r.tier);c[t]=(c[t]||0)+1}
+  const c={};let gone=0;for(const r of A.S?.residents||[]){if(isGone(r)){gone++;continue}const t=tierOf(r.tier);c[t]=(c[t]||0)+1}
   const order=['haiku','qwen','e4b','e2b'].concat(c.opus?['opus']:[]);
-  const html=order.map(t=>`<span><i style="background:var(--tier-${t})"></i>${TIER_LABEL[t]} <span class="t-2 num">${c[t]||0}</span></span>`).join('');
+  const html=order.map(t=>`<span><i style="background:var(--tier-${t})"></i>${TIER_LABEL[t]} <span class="t-2 num">${c[t]||0}</span></span>`).join('')+
+    (gone?`<span class="t-2">숨짐·떠남 <span class="num">${gone}</span></span>`:'');
   if(html!==paintLegend.last){$('#legend').innerHTML=html;paintLegend.last=html}
 }
 
@@ -561,10 +637,10 @@ function paintList(){
   const ph=A.placeF?`<span>장소로 거름</span><button type="button" class="chip" aria-pressed="true" id="clrPlace">${esc(placeName(A.placeF))} ✕</button>`:'';if(ph!==pb._h){pb.innerHTML=ph;pb._h=ph}
   if(!A.S)return;
   const q=$('#q').value.trim(),tf=$('#tier').value;
-  const L=A.S.residents.filter(r=>(!A.placeF||r.place===A.placeF)&&(!tf||tierOf(r.tier)===tf)&&(!q||String(r.name).includes(q)||String(r.job).includes(q)))
-    .sort((a,b)=>(A.pins.has(b.id)-A.pins.has(a.id))||num(b.importance)-num(a.importance)||String(a.name).localeCompare(String(b.name),'ko'));
+  const L=A.S.residents.filter(r=>(!A.placeF||(r.place===A.placeF&&!isGone(r)))&&(!tf||(tf==='gone'?isGone(r):tierOf(r.tier)===tf))&&(!q||String(r.name).includes(q)||String(r.job).includes(q)))
+    .sort((a,b)=>(isGone(a)-isGone(b))||(A.pins.has(b.id)-A.pins.has(a.id))||num(b.importance)-num(a.importance)||String(a.name).localeCompare(String(b.name),'ko'));   // 숨짐·떠남은 맨 아래
   $('#pcount').textContent=L.length+'명';
-  const html=L.length?L.map(r=>`<button type="button" class="row" data-id="${esc(r.id)}" aria-current="${A.sel===r.id}"><i class="dotmark" style="background:var(--tier-${tierOf(r.tier)})"></i><span class="who">${esc(r.name)}</span>${A.pins.has(r.id)?'<span class="star" aria-label="관심">★</span>':''}<span class="job">${esc(TIER_SHORT[tierOf(r.tier)])} · ${num(r.age)}세 · ${esc(r.job)}</span><span class="where">${esc(placeName(r.place))}</span></button>`).join('')
+  const html=L.length?L.map(r=>{const g=goneOf(r);return `<button type="button" class="row${g?' gone':''}" data-id="${esc(r.id)}" aria-current="${A.sel===r.id}"><i class="dotmark" style="background:var(--tier-${tierOf(r.tier)})"></i><span class="who">${esc(r.name)}</span>${A.pins.has(r.id)?'<span class="star" aria-label="관심">★</span>':''}${A.follow===r.id?'<span class="star" style="white-space:nowrap">따라감</span>':''}<span class="job">${esc(TIER_SHORT[tierOf(r.tier)])} · ${num(r.age)}세 · ${esc(r.job)}</span><span class="where">${g?esc(g.label)+(g.day?' · '+g.day+'일차':''):esc(placeName(r.place))}</span></button>`}).join('')
     :'<div class="empty">맞는 주민이 없어</div>';
   if(html!==paintList.last){const sc=$('#list'),k=sc.scrollTop;swap(sc,html);sc.scrollTop=k;paintList.last=html}
 }
@@ -595,14 +671,18 @@ function paintNote(reset){
     const d=A.detail[r.id]||{},n=r.needs||{},b5=r.big5||d.big5||{},mems=d.memories||r.memories||[],lines=r.lines||d.lines||[];
     const evs=A.events.filter(e=>(e.who||[]).includes(r.id)).slice(-6).reverse();
     const dd=d.diary!==undefined?d.diary:r.diary,diaryTxt=Array.isArray(dd)?dd[1]:dd,diaryDay=Array.isArray(dd)?num(dd[0]):0,rumor=d.rumor!==undefined?d.rumor:r.rumor,pin=A.pins.has(r.id);
-    html=`<div class="note-head"><h2>${esc(r.name)}</h2>${tierTag(r.tier)}<div class="acts">
+    const g=goneOf(r),fol=A.follow===r.id,tr=(A.trail[r.id]||[]).slice(-8).reverse();
+    html=`<div class="note-head"><h2>${esc(r.name)}</h2>${tierTag(r.tier)}${g?`<span class="tag">${esc(g.label)}</span>`:''}<div class="acts">
       <button type="button" class="btn btn-quiet btn-sm btn-icon" data-act="prev" aria-label="이전 주민">‹</button>
       <button type="button" class="btn btn-quiet btn-sm" data-act="pin" aria-pressed="${pin}">${pin?'★ 관심':'☆ 관심'}</button>
+      ${g?'':`<button type="button" class="btn btn-quiet btn-sm" data-act="follow" aria-pressed="${fol}">${fol?'따라가는 중':'따라가기'}</button>`}
       <button type="button" class="btn btn-quiet btn-sm btn-icon" data-act="next" aria-label="다음 주민">›</button>
       <button type="button" class="btn btn-quiet btn-sm" data-act="close">닫기</button></div></div>
+    ${g?`<div class="gonebox"><b>${esc(g.label)}</b>${g.day?` · <span class="num">${g.day}</span>일차`:''}${g.why&&g.why!==g.label?`<br>${esc(g.why)}`:''}</div>`:''}
     <dl class="kv"><dt>나이</dt><dd><span class="num">${num(r.age)}</span>세${d.sex?' · '+esc(d.sex):''}</dd><dt>직업</dt><dd>${esc(r.job)}${r.genius?' · 천재 소문':''}</dd>
-      <dt>지금</dt><dd>${esc(placeName(r.place))}</dd>${r.mood?`<dt>기분</dt><dd>${esc(r.mood)}</dd>`:''}<dt>층</dt><dd>${esc(TIER_LABEL[tierOf(r.tier)])} · 중요도 <span class="num">${Math.round(num(r.importance)*100)}</span></dd></dl>
-    <h3>필요</h3>${NEED_KEYS.map(([k,w])=>bar(w,n[k],.75)).join('')}
+      <dt>지금</dt><dd>${g?esc(g.label):esc(placeName(r.place))}</dd>${r.mood&&!g?`<dt>기분</dt><dd>${esc(r.mood)}</dd>`:''}<dt>층</dt><dd>${esc(TIER_LABEL[tierOf(r.tier)])} · 중요도 <span class="num">${Math.round(num(r.importance)*100)}</span></dd></dl>
+    ${!g&&tr.length>1?`<h3>다닌 곳 (뷰어를 연 뒤부터)</h3><ul class="lines">${tr.map(p=>`<li>${esc(placeName(p.place))}<time class="num">${esc(dayTime(p.day,p.minute))}</time></li>`).join('')}</ul>`:''}
+    ${g?'':`<h3>필요</h3>${NEED_KEYS.map(([k,w])=>bar(w,n[k],.75)).join('')}`}
     <h3>최근 한 말</h3>${lines.length?`<ul class="lines">${lines.slice(-6).reverse().map(l=>{const m=/^(\d+일차 \d\d:\d\d) ([\s\S]{0,600})/.exec(String(l));return m?`<li>${esc(m[2])}<time class="num">${esc(m[1])}</time></li>`:`<li>${esc(l)}</li>`}).join('')}</ul>`:'<p class="t-callout t-2">아직 한 말이 없어</p>'}
     ${diaryTxt?`<h3>일기${diaryDay?' · '+diaryDay+'일차':''}</h3><div class="box">${esc(diaryTxt)}</div>`:''}
     ${rumor?`<h3>들은 소문</h3><div class="box">${esc(rumor)}</div>`:''}
@@ -616,10 +696,33 @@ function paintNote(reset){
   const k=sc.scrollTop;swap(sc,html);sc.scrollTop=reset?0:k;
 }
 function stepSel(k){const L=A.S?.residents||[];if(!L.length)return;const i=L.findIndex(r=>r.id===A.sel);select(L[(i+k+L.length)%L.length].id)}
+/* 한 주민 따라가기: 지도에선 그 사람만 진하게 + 다닌 길 점선, 지도 위 띠에 지금 하는 일, 일지는 그 사람 것만 */
+function setFollow(id){
+  if(id&&(!A.byId[id]||isGone(A.byId[id])))id=null;
+  A.follow=id;store.set('follow',id);
+  if(id){if(A.sel!==id)select(id);A.filter='sel';paintTabs();paintFeed(true);
+    if(matchMedia('(max-width:960px)').matches)setTimeout(()=>$('.mapwrap').scrollIntoView({block:'start',behavior:'smooth'}),60);
+    toast(A.byId[id].name+' 따라가는 중')}
+  paintFollow();paintMap();paintList();paintNote();
+}
+function paintFollow(){
+  const fb=$('#followBar'),r=A.follow&&A.byId[A.follow];
+  if(!r){if(!fb.hidden){fb.hidden=true;fb.innerHTML='';paintFollow.last=''}return}
+  const g=goneOf(r),S=A.S,now=num(S&&S.day)*1440+num(S&&S.minute),h=num(S&&S.minute)/60;
+  const doing=g?g.label+(g.why&&g.why!==g.label?' · '+g.why:''):(A.talkUntil[r.id]||0)>now?'대화 중':r.place==='home'?(h<6.5||h>=22.5?'집에서 잠':'집에 있음'):'';
+  const L=r.lines||[],last=L.length?String(L[L.length-1]).replace(/^\d+일차 \d\d:\d\d /,''):'';
+  const html=`<span>따라가는 중</span><b>${esc(r.name)}</b><span class="fwhat">${g?'':esc(placeName(r.place))}${doing?(g?'':' · ')+esc(doing):''}${last&&!g?' · “'+esc(last.slice(0,60))+(last.length>60?'…':'')+'”':''}</span>
+    <span class="acts"><button type="button" class="btn btn-quiet btn-sm" data-act="note">수첩</button><button type="button" class="btn btn-secondary btn-sm" data-act="stop">그만</button></span>`;
+  if(html===paintFollow.last)return;paintFollow.last=html;swap(fb,html);fb.hidden=false;
+}
+$('#followBar').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.act==='stop')setFollow(null);
+  else if(b.dataset.act==='note'){if(A.sel!==A.follow)select(A.follow);$('#note').scrollIntoView({block:'nearest',behavior:'smooth'})}};
 function togglePin(id){if(!id)return;A.pins.has(id)?A.pins.delete(id):A.pins.add(id);store.set('pins',[...A.pins]);paintMap();paintList();paintNote()}
 $('#note').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;const a=b.dataset.act;
   if(a==='prev')stepSel(-1);else if(a==='next')stepSel(1);else if(a==='pin')togglePin(A.sel);else if(a==='close')select(null);
+  else if(a==='follow')setFollow(A.follow===A.sel?null:A.sel);
   else if(b.dataset.id)select(b.dataset.id);
 };
 
@@ -695,6 +798,49 @@ function paintCmd(){
 }
 
 /* =========================================================
+   되감기·갈림길: 엔진이 아침 6시마다 남긴 날(days/save_dayNNN) 또는 슬롯으로 돌아감.
+   돌아가기 전 지금 세계는 엔진이 '갈래_…' 슬롯으로 남겨서 언제든 그 갈래로 다시 갈 수 있음
+   ========================================================= */
+const rwFmt=t=>{if(!t)return '';const d=new Date(num(t)*1000);return isNaN(d)?'':`${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
+async function openRw(){
+  const err=$('#rwErr');err.hidden=true;$('#rwAsk').hidden=true;$('#rwDays').innerHTML=$('#rwSlots').innerHTML='';
+  if(!$('#rwDlg').open)$('#rwDlg').showModal();
+  if(!A.live){$('#rwDays').innerHTML='<span class="hint">엔진에 연결했을 때만 쓸 수 있어</span>';for(const b of [$('#rwSave'),$('#rwName')])b.disabled=true;return}
+  for(const b of [$('#rwSave'),$('#rwName')])b.disabled=false;
+  try{
+    const s=await A.src.saves();const D=(s.days||[]).slice().sort((a,b)=>num(b.day)-num(a.day)),L=(s.slots||[]).slice().sort((a,b)=>num(b.t)-num(a.t));
+    $('#rwDays').innerHTML=D.length?D.map(x=>`<button type="button" class="chip" data-day="${num(x.day)}">${num(x.day)}일차 아침</button>`).join(''):'<span class="hint">아직 아침 저장이 없어(엔진이 6시마다 하나씩 남김)</span>';
+    $('#rwSlots').innerHTML=L.length?L.map(x=>`<button type="button" class="chip" data-slot="${esc(x.name)}" title="${esc(rwFmt(x.t))} 저장${x.day?' · '+num(x.day)+'일차':''}">${esc(x.name)}${x.day?` <span class="t-2 num">${num(x.day)}일</span>`:''}</button>`).join(''):'<span class="hint">아직 슬롯이 없어</span>';
+  }catch{err.hidden=false;err.textContent='엔진이 되감기 목록을 몰라. 엔진을 새 판으로 다시 켜야 해.'}
+}
+function askRw(o){
+  const now=A.S?`${num(A.S.day)}일차 ${hm(A.S.minute)}`:'지금';
+  const what=o.day?`${o.day}일차 아침 6시`:`슬롯 ‘${o.slot}’`;
+  const box=$('#rwAsk');box.hidden=false;
+  box.innerHTML=`<b>${esc(what)}</b>로 돌아갈까? 지금 세계(${esc(now)})는 갈래 슬롯으로 남아서 다시 올 수 있어. 그 사이 일기·소문은 그 갈래에만 남아.
+    <div class="acts"><button type="button" class="btn btn-secondary btn-sm" data-rw="no">취소</button><button type="button" class="btn btn-sm" data-rw="go">되감기</button></div>`;
+  box._o=o;box.querySelector('[data-rw="go"]').focus();
+}
+async function doRw(o){
+  const err=$('#rwErr');err.hidden=true;
+  try{const r=await A.src.rewind(o);const out=String((r&&r.out)||'');if(!r||!r.ok)throw new Error(out||'실패');
+    A.gods.unshift({text:o.day?`${o.day}일차 아침으로 되감기`:`슬롯 ‘${o.slot}’ 불러오기`,out,at:A.S?dayTime(A.S.day,A.S.minute):'',ok:true});paintCmd();
+    clearTimeline();$('#rwDlg').close();toast(out);refresh();
+  }catch(ex){err.hidden=false;err.textContent='못 되감았어: '+(ex.message||'엔진 오류')}
+}
+$('#rwBtn').onclick=openRw;
+$('#rwDays').onclick=e=>{const b=e.target.closest('[data-day]');if(b)askRw({day:num(b.dataset.day)})};
+$('#rwSlots').onclick=e=>{const b=e.target.closest('[data-slot]');if(b)askRw({slot:b.dataset.slot})};
+$('#rwAsk').onclick=e=>{const b=e.target.closest('[data-rw]');if(!b)return;const box=$('#rwAsk');if(b.dataset.rw==='go')doRw(box._o);box.hidden=true};
+$('#rwName').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#rwSave').click()}};
+$('#rwSave').onclick=async()=>{
+  const n=$('#rwName').value.trim();const err=$('#rwErr');err.hidden=true;
+  if(!n){err.hidden=false;err.textContent='슬롯 이름을 써 줘';return}
+  try{const r=await A.src.slot(n);if(!r||!r.ok)throw new Error((r&&r.out)||'실패');toast(r.out);$('#rwName').value='';openRw()}
+  catch(ex){err.hidden=false;err.textContent='저장 못 함: '+(ex.message||'엔진 오류')}
+};
+
+/* =========================================================
    갱신 고리
    ========================================================= */
 async function refresh(){
@@ -707,21 +853,26 @@ async function refresh(){
     const ev=Array.isArray(ev0)?ev0:[];
     A.fails=0;A.S=S;A.byId=Object.create(null);for(const r of S.residents)A.byId[r.id]=r;
     if(A.sel&&!A.byId[A.sel]){A.sel=null;store.set('sel',null);paintTabs();paintFeed(true)}
-    const tnow=num(S.day)*1440+num(S.minute);if(A.lastT!=null&&tnow<A.lastT-5){A.events=[];A.since=0;feedTop=0;paintFeed(true)}A.lastT=tnow;   // 엔진을 다시 켜서 시각이 되감기면 일지를 처음부터 다시 받음
+    if(A.follow&&!A.byId[A.follow]){A.follow=null;store.set('follow',null)}
+    for(const r of S.residents){const T=A.trail[r.id]||(A.trail[r.id]=[]),l=T[T.length-1];   // 다닌 곳 기록
+      if(!l||l.place!==r.place){T.push({place:r.place,day:num(S.day),minute:num(S.minute)});if(T.length>30)T.shift()}}
+    const tnow=num(S.day)*1440+num(S.minute);let ev2=ev;if(A.lastT!=null&&tnow<A.lastT-5){clearTimeline();ev2=[]}A.lastT=tnow;   // 엔진을 다시 켜서 시각이 되감기면 일지를 처음부터 다시 받음
     if(A.live&&S.speed!=null&&num(S.speed)!==A.speed&&Date.now()>A.speedHold){A.speed=num(S.speed);if(A.speed)A.lastSpeed=A.speed;paintSpeed()}   // 엔진 속도를 따라감
-    for(const e of ev){A.events.push(e);A.since=Math.max(A.since,num(e.n));if(e.kind==='talk')for(const id of e.who||[])A.talkUntil[id]=num(e.day)*1440+num(e.minute)+40}
+    for(const e of ev2){A.events.push(e);A.since=Math.max(A.since,num(e.n));if(e.kind==='talk'&&num(e.day)*1440+num(e.minute)<=tnow)for(const id of e.who||[])A.talkUntil[id]=num(e.day)*1440+num(e.minute)+40}   // 되감은 뒤 다시 받은 '떠나온 미래' 대화는 고리에 안 씀
     if(A.events.length>600)A.events.splice(0,A.events.length-600);
-    paintTop();paintMap();paintLegend();paintList();
-    if(ev.length||loreHTML()!==A.loreLast)paintFeed();
+    paintTop();paintMap();paintLegend();paintList();paintFollow();
+    if(ev2.length||loreHTML()!==A.loreLast)paintFeed();
     if(A.sel)loadDetail(A.sel);paintNote();
   }catch(err){
     if(src===A.src&&A.live&&++A.fails>=3)goDemo('엔진과 연결이 끊겨서 데모로 바꿨어',true);
   }finally{A.busy=false}
 }
+/* 시각이 되감기거나 다른 갈래를 불러오면 이 시간줄에서 쌓은 것(일지·다닌 곳·대화 고리·수첩)을 비움 */
+function clearTimeline(){A.events=[];A.since=0;feedTop=0;A.trail=Object.create(null);A.talkUntil=Object.create(null);A.detail=Object.create(null);A.lastT=null;paintFeed(true)}
 function startDemo(){clearInterval(A.timer);if(A.live)return;if(A.speed)A.timer=setInterval(()=>A.src.tick(),1000/A.speed)}
 let loop=null;
 function startLoop(){clearInterval(loop);loop=setInterval(refresh,A.live?800:300)}
-function resetView(){A.events=[];A.since=0;feedTop=0;A.talkUntil=Object.create(null);A.detail=Object.create(null);A.lastT=null;A.loreLast='';paintNote.last=paintList.last=null;
+function resetView(){A.events=[];A.since=0;feedTop=0;A.talkUntil=Object.create(null);A.detail=Object.create(null);A.trail=Object.create(null);A.lastT=null;A.loreLast='';paintNote.last=paintList.last=paintFollow.last=paintTrail.k=null;
   for(const k in dots){dots[k].remove();delete dots[k]}for(const k in rings){rings[k].remove();delete rings[k]}for(const k in pinEls){pinEls[k].remove();delete pinEls[k]}lotKey=''}
 function goDemo(msg,bad){
   clearInterval(A.timer);A.live=false;A.src=new Demo();resetView();A.speed=1;A.lastSpeed=1;A.src.speed(1);paintSpeed();
