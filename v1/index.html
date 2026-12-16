@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta name="robots" content="noindex,nofollow">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>항구 마을 뷰어</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<style>
+/* 디자인 기준: 벡터 「사이트 디자인 비법」(2026-12-09)
+   주인공 = 지도 하나. 글자 4단계(32/20/16/14), 여백 8의 배수, 주색(바다 파랑)은 누르는 것에만.
+   층 색(Haiku·Qwen·E4B·E2B)은 데이터 색이라 주색과 따로 둔다. 카드 대신 구분선과 여백으로 묶는다. */
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#ffffff,#111418);
+  --surface:light-dark(#f4f7f9,#181d23);
+  --ink:light-dark(#14191f,#e8ecf0);
+  --muted:light-dark(#566170,#9aa4b1);
+  --line:light-dark(#e1e6eb,#29313a);
+  --primary:light-dark(#0f6bd6,#5aa2ff);
+  --danger:light-dark(#d92d20,#ff6b5e);
+  --sea:light-dark(#cfe6f3,#16283a);
+  --land:light-dark(#f3ecdc,#22252a);
+  --road:light-dark(#e2d6bc,#343840);
+  --lot:light-dark(#ffffff,#1c2229);
+  --lotline:light-dark(#d9ccae,#3a4450);
+  --green:light-dark(#d8ead0,#1d3326);
+  --haiku:#d99a12;--qwen:#e2603a;--e4b:#1f9a8f;--e2b:#7f8fae;--opus:#a855d4;
+  --radius:8px;--s1:4px;--s2:8px;--s3:16px;--s4:24px;--s5:32px;--s6:48px;
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.muted{font-size:14px;color:var(--muted)}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
+.bar h1{font-size:20px;line-height:1.25;margin:0;font-weight:700}
+.clock{font-size:20px;font-weight:700}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.seg button{min-height:44px;min-width:52px;padding:0 var(--s3);border:0;border-right:1px solid var(--line);background:var(--bg);cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--primary);color:#fff}
+.status{display:flex;align-items:center;gap:var(--s2);margin-left:auto}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.dot.ok{background:#1e9e5a}.dot.demo{background:var(--haiku)}.dot.bad{background:var(--danger)}
+.paused{color:var(--danger);font-size:14px;font-weight:600;margin-left:var(--s1)}
+@media(max-width:600px){.bar{gap:var(--s2)}.bar h1{font-size:16px}.clock{font-size:16px}.seg button{min-width:44px;padding:0 10px}.status{margin-left:0;width:100%}.status .conn{margin-left:auto}}
+details.conn{position:relative}
+details.conn summary{list-style:none;min-height:44px;display:flex;align-items:center;padding:0 var(--s3);border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}
+details.conn summary::-webkit-details-marker{display:none}
+.pop{position:absolute;right:0;top:52px;z-index:5;width:min(320px,calc(100vw - 32px));background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);padding:var(--s3);box-shadow:0 4px 12px rgba(0,0,0,.08)}
+.pop label{display:block;font-size:14px;font-weight:600;margin-bottom:var(--s1)}
+.pop input{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);font-size:16px}
+.pop p{margin:var(--s2) 0 var(--s3)}
+.btn{min-height:44px;padding:0 var(--s4);border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);cursor:pointer}
+.btn-primary{background:var(--primary);border-color:var(--primary);color:#fff;width:100%}
+</style>
+<header class="bar">
+  <h1>항구 앞 동네</h1>
+  <span class="clock num" id="clock">1일차 06:00</span><span class="paused" id="paused" hidden>멈춤</span>
+  <div class="seg" role="group" aria-label="시뮬 속도">
+    <button data-speed="0">멈춤</button><button data-speed="1" aria-pressed="true">1배</button><button data-speed="4">4배</button><button data-speed="16">16배</button>
+  </div>
+  <span class="muted" id="weather">맑음</span>
+  <div class="status">
+    <span class="dot demo" id="cdot"></span><span class="muted" id="cstate">데모 모드</span>
+    <details class="conn" id="connBox"><summary>엔진</summary>
+      <div class="pop">
+        <label for="apiUrl">엔진 주소</label>
+        <input id="apiUrl" value="http://127.0.0.1:7700" inputmode="url">
+        <p class="muted">데모 모드는 화면 확인용 예시 주민이 혼자 돌아가는 상태야. 엔진을 켜고 연결하면 실제 시뮬로 바뀌어.</p>
+        <button class="btn btn-primary" id="connect">연결</button>
+      </div>
+    </details>
+  </div>
+</header>
+
+<style>
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 360px;border-bottom:1px solid var(--line)}
+.mapwrap{position:relative;background:var(--sea);min-height:360px;height:min(62vh,640px)}
+.mapwrap canvas{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;touch-action:manipulation}
+.legend{position:absolute;left:var(--s2);bottom:var(--s2);display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);padding:var(--s1) var(--s2);border-radius:var(--radius);background:color-mix(in srgb,var(--bg) 86%,transparent);font-size:14px}
+.pickchip{position:absolute;left:var(--s2);top:var(--s2);display:flex;align-items:center;gap:var(--s2);padding:0 var(--s1) 0 var(--s3);min-height:44px;border-radius:var(--radius);background:color-mix(in srgb,var(--bg) 92%,transparent);border:1px solid var(--line);font-size:14px}
+.pickchip button{min-height:36px;padding:0 12px;border:0;border-radius:var(--radius);background:var(--primary);color:#fff;cursor:pointer;font-size:14px}
+@media(min-width:961px){.pickchip{display:none!important}}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+@media(max-width:600px){.legend{font-size:13px;gap:0 var(--s2)}}
+@media(max-width:960px){.stage{grid-template-columns:minmax(0,1fr)}.mapwrap{width:100%;height:auto;min-height:0;aspect-ratio:16/10}}
+</style>
+<main class="stage">
+  <div class="mapwrap"><canvas id="map" aria-label="동네 지도. 점을 누르면 그 주민 수첩이 열림"></canvas><div class="legend" id="legend"></div><div class="pickchip" id="pickchip" hidden><span id="pickname"></span><button type="button" id="pickgo">수첩 보기</button></div></div>
+
+<style>
+.side{display:flex;flex-direction:column;border-left:1px solid var(--line);height:min(62vh,640px);min-height:360px}
+.find{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:var(--s2);padding:var(--s2) var(--s3) var(--s3)}
+.find label{font-size:14px;font-weight:600;display:block;margin-bottom:var(--s1)}
+.find input,.find select{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);font-size:16px}
+.list{overflow:auto;flex:0 0 168px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.row{display:flex;gap:var(--s2);align-items:center;width:100%;min-height:44px;padding:0 var(--s3);border:0;background:none;text-align:left;cursor:pointer}
+.row:hover{background:var(--surface)}
+.row[aria-current=true]{background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.row .who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .where{margin-left:auto;white-space:nowrap}
+.note{overflow:auto;flex:1;padding:var(--s3)}
+.note h2{font-size:20px;line-height:1.25;margin:0}
+.cardhead{display:flex;align-items:center;gap:var(--s2)}.cardhead .x{margin-left:auto;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius);background:none;cursor:pointer;font-size:14px}
+.sub{display:flex;align-items:center;gap:var(--s2);margin:var(--s1) 0 var(--s3)}
+.kv{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:var(--s1) var(--s2);margin:0 0 var(--s3)}
+.kv dt{color:var(--muted);font-size:14px}.kv dd{margin:0}
+.note h3{font-size:14px;font-weight:600;color:var(--muted);margin:var(--s4) 0 var(--s2)}
+.need{display:grid;grid-template-columns:4.5em minmax(0,1fr) 2.5em;gap:var(--s2);align-items:center;font-size:14px;margin:6px 0}
+.need b{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.need b span{display:block;height:100%;background:var(--muted)}
+.need b span.hi{background:var(--danger)}
+.need .num{text-align:right}
+.lines{margin:0;padding:0;list-style:none}
+.lines li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.lines li:last-child{border-bottom:0}
+.empty{color:var(--muted);margin:var(--s4) 0}
+@media(max-width:960px){.side{border-left:0;border-top:1px solid var(--line);height:auto}.list{flex-basis:auto;max-height:240px}}
+</style>
+  <aside class="side" aria-label="주민">
+    <div class="find">
+      <div><label for="q">주민 찾기</label><input id="q" placeholder="이름이나 직업"></div>
+      <div><label for="tierF">층</label><select id="tierF"><option value="">전체</option></select></div>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="note" id="card"><p class="empty">지도에서 점을 누르거나 목록에서 고르면 수첩이 열려.</p></div>
+  </aside>
+</main>
+
+<style>
+.lower{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.pane{display:flex;flex-direction:column;height:320px}
+.pane+.pane{border-left:1px solid var(--line)}
+.pane header{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);min-height:56px}
+.pane h2{font-size:16px;margin:0;font-weight:700}
+.tabs{margin-left:auto;display:flex;gap:var(--s1)}
+.tabs button{min-height:36px;padding:0 12px;border:0;border-radius:var(--radius);background:none;cursor:pointer;font-size:14px;color:var(--muted)}
+.tabs button[aria-pressed=true]{background:var(--surface);color:var(--ink);font-weight:600}
+.feed{overflow:auto;flex:1;padding:0 var(--s3)}
+.ev{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:var(--s2);padding:var(--s2) 0;border-top:1px solid var(--line);font-size:14px}
+.ev time{color:var(--muted)}
+.ev .by{color:var(--muted);margin-left:var(--s1)}
+.ev.judge .txt{font-weight:600}
+.ev .pl{display:block;color:var(--muted);font-size:13px}
+.ev .say{display:block}.ev .say b{font-weight:600}
+.ev .inner{display:block;color:var(--muted);font-style:italic}
+.ev.god .txt::before{content:"명령 ";color:var(--primary);font-weight:600}
+form.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2);padding:var(--s2) var(--s3) var(--s3);align-items:end}
+form.cmd label{grid-column:1/-1;font-size:14px;font-weight:600;margin-bottom:calc(-1 * var(--s1))}
+form.cmd input{min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);font-size:16px}
+form.cmd .btn{background:var(--primary);border-color:var(--primary);color:#fff}
+form.cmd .btn:disabled{opacity:.45;cursor:not-allowed}
+.chips{display:flex;flex-wrap:wrap;gap:var(--s2);padding:0 var(--s3)}
+.chips button{min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:18px;background:none;cursor:pointer;font-size:14px}
+@media(max-width:960px){.lower{grid-template-columns:minmax(0,1fr)}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
+.fnav{position:fixed;right:var(--s3);bottom:var(--s3);display:flex;flex-direction:column;gap:var(--s2);z-index:9}
+.fnav button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--bg);box-shadow:0 2px 8px rgba(0,0,0,.12);cursor:pointer;font-size:18px}
+</style>
+<div class="fnav" id="fnav" hidden><button type="button" id="toTop" aria-label="맨 위로">↑</button><button type="button" id="toBot" aria-label="맨 아래로">↓</button></div>
+<section class="lower">
+  <div class="pane">
+    <header><h2>마을 일지</h2>
+      <div class="tabs" role="group" aria-label="일지 거르기"><button data-f="all" aria-pressed="true">전체</button><button data-f="talk" aria-pressed="false">대화</button><button data-f="judge" aria-pressed="false">판관</button></div>
+    </header>
+    <div class="feed" id="feed"></div>
+  </div>
+  <div class="pane">
+    <header><h2>신의 콘솔</h2></header>
+    <div class="chips" id="chips"></div>
+    <div class="feed" id="godlog"></div>
+    <form class="cmd" id="cmd"><label for="cmdIn">명령</label><input id="cmdIn" placeholder="예: 내일 태풍 와" autocomplete="off"><button class="btn" id="cmdBtn" disabled>내리기</button></form>
+  </div>
+</section>
+
+<script>
+{
+/* ===== 엔진 연결 약속 (sim/engine 이 맞춰 줌) =====
+ GET  /api/state  → {day, minute, weather, speed, talk_queue, talk_dropped, residents:[{id,name,age,job,tier,place,x,y,needs,big5,importance,genius,lines,memories}], places:[{id,name,x,y,w,h,kind}]}
+ GET  /api/resident/{id}   GET /api/events?since=n → [{n,day,minute,kind,text,model,who}]
+ POST /api/god {text} → {ok, interpreted}     POST /api/speed {x}
+ 좌표 0~1000 x 0~625. 기본 주소 127.0.0.1:7700 */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TIERS={haiku:'Haiku 핵심',qwen:'Qwen 조연',e4b:'E4B 엑스트라',e2b:'E2B 잡담',opus:'Opus 주인공'};
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+const css=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color};
+$('#legend').innerHTML=['haiku','qwen','e4b','e2b'].map(k=>`<span><i style="background:var(--${k})"></i>${TIERS[k]}</span>`).join('');
+$('#tierF').innerHTML+=['haiku','qwen','e4b','e2b'].map(k=>`<option value="${k}">${TIERS[k]}</option>`).join('');
+
+/* ===== 데모 세계 (엔진 없을 때만) ===== */
+let P=[['home','주택가',40,40,330,250,'home'],['market','수산시장',420,330,170,95,'work'],['harbor','항구',610,420,220,80,'work'],['ferry','여객선 터미널',850,330,120,80,'out'],['conv','편의점',420,60,90,60,'shop'],['cafe','항구 카페',530,230,110,70,'shop'],['snack','분식집',530,60,90,60,'shop'],['bath','목욕탕',640,60,100,60,'shop'],['clinic','동네 의원',760,60,100,60,'work'],['police','파출소',880,60,90,60,'work'],['estate','부동산',420,230,90,70,'work'],['office','사무실 건물',660,200,150,90,'work'],['park','공원',40,330,330,160,'fun'],['bus','버스 정류장',40,520,140,60,'out']].map(([id,name,x,y,w,h,kind])=>({id,name,x,y,w,h,kind}));
+let PL=Object.fromEntries(P.map(p=>[p.id,p]));
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;const pick=a=>a[Math.floor(rnd()*a.length)];
+const SUR='김이박최정강조윤장임한오서신권황안송류홍'.split(''),GIV=['영순','민준','서연','지호','하은','도윤','수빈','정자','말순','현우','예린','태식','미경','건우','유나','상철','은지','동수','채원','기순','준혁','소희','병철','다은'];
+const JOBS=[['횟집 사장','market'],['어부','harbor'],['시장 상인','market'],['회사원','office'],['간호사','clinic'],['경찰','police'],['공인중개사','estate'],['택배기사','office'],['항만 노동자','harbor'],['편의점 알바','conv'],['카페 직원','cafe'],['분식집 사장','snack'],['목욕탕 주인','bath']];
+const ROLES=[['항구 카페 사장','cafe'],['동네 통장','office'],['시장 상인회장','market'],['파출소 경장','police'],['동네 의원 원장','clinic'],['부동산 사장','estate'],['문제아 고등학생','bus']];
+const ages=[[10,4,12],[15,13,18],[30,19,39],[30,40,64],[15,65,88]].flatMap(([n,a,b])=>Array.from({length:n},()=>a+Math.floor(rnd()*(b-a+1))));
+for(let i=ages.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[ages[i],ages[j]]=[ages[j],ages[i]]}
+const plan100=[...Array(7).fill('haiku'),...Array(18).fill('qwen'),...Array(50).fill('e4b'),...Array(25).fill('e2b')];
+let R=plan100.map((tier,i)=>{let age=ages[i],job,work;
+  if(i<7){[job,work]=ROLES[i];age=i===6?17:Math.max(age,35)}else if(age<=12)[job,work]=['초등학생','bus'];else if(age<=18)[job,work]=['고등학생','bus'];else if(age>=70)[job,work]=['은퇴','park'];else[job,work]=pick(JOBS);
+  const hx=55+(i%10)*31,hy=55+Math.floor(i/10)*23;
+  return{id:'r'+String(i+1).padStart(3,'0'),name:pick(SUR)+pick(GIV),age,job,work,tier,home:{x:hx,y:hy},place:'home',x:hx,y:hy,tx:hx,ty:hy,
+    needs:{배고픔:rnd()*.5,잠:rnd()*.3,사회:rnd(),재미:rnd(),돈걱정:rnd()},importance:+(i<7?.8+rnd()*.2:i<25?.5+rnd()*.3:rnd()*.5).toFixed(2),
+    big5:{O:+rnd().toFixed(2),C:+rnd().toFixed(2),E:+rnd().toFixed(2),A:+rnd().toFixed(2),N:+rnd().toFixed(2)},memories:[],lines:[]}});
+Object.assign(R[90],{job:'고등학생',age:16,work:'bus',genius:true});
+let byId=Object.fromEntries(R.map(r=>[r.id,r]));
+
+let day=1,minute=360,speed=1,weather='맑음',festival=false,evN=0,events=[],live=false,sel=null,filt='all';
+const fmt=(d,m)=>`${d}일차 ${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+const hm=m=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+function spot(pid){const p=PL[pid];return{x:p.x+12+rnd()*(p.w-24),y:p.y+12+rnd()*(p.h-24)}}
+function plan(r){const h=minute/60;
+  if(h<6.5||h>=22.5)return'home';if(weather==='태풍'&&rnd()<.85)return'home';if(festival&&h>=17&&h<21)return'park';
+  if(h>=8&&h<17)return r.job==='은퇴'?(rnd()<.05?pick(['park','bath','clinic','market']):r.place):r.work;
+  if(h>=17&&h<22)return rnd()<.12?pick(['cafe','snack','conv','park','bath','market']):r.place;return r.place}
+function go(r,pid){if(r.place===pid)return;r.place=pid;const s=pid==='home'?r.home:spot(pid);r.tx=s.x;r.ty=s.y}
+const GREET=['오늘 바람 좀 부네요','어제 그 얘기 들었어요?','요즘 장사 어때요?','밥은 먹었어?','그 집 아들 섬 밖으로 나갔대'],REPLY=['그러게 말이야','에이 설마','나도 들었어, 근데 좀 이상하더라','바빠 죽겠어','몰라 신경 끄고 살래'],INNER=['또 저 얘기네','이 사람 뭐 숨기는 거 있나','오늘은 빨리 들어가고 싶다','부럽다 솔직히','괜히 말 걸었나'];
+const MODEL={haiku:'Haiku',qwen:'Qwen4',e4b:'E4B',e2b:'E2B',opus:'Opus'},RANK={opus:5,haiku:4,qwen:3,e4b:2,e2b:1};
+function push(e){e.n=++evN;e.day=day;e.minute=minute;events.push(e);if(events.length>400)events.shift();renderFeed()}
+function talk(){const g={};R.forEach(r=>{if(r.place!=='home'&&r.place!=='bus')(g[r.place]=g[r.place]||[]).push(r)});
+  for(const[pid,list]of Object.entries(g)){if(list.length<2||rnd()>.06*Math.min(list.length,4))continue;
+    const a=pick(list),b=pick(list.filter(x=>x!==a));const top=RANK[a.tier]>=RANK[b.tier]?a.tier:b.tier;
+    const s1=a.genius?'나 천재잖아. 근데 오늘 몇 월이지?':pick(GREET),s2=pick(REPLY);
+    push({kind:'talk',text:`[${PL[pid].name}] ${a.name}: "${s1}" / ${b.name}: "${s2}" (속마음 ${a.name}: ${pick(INNER)})`,model:MODEL[top]});
+    [[a,s1,b],[b,s2,a]].forEach(([x,s,o])=>{x.lines.unshift(`${fmt(day,minute)} ${PL[pid].name}: ${s}`);x.lines.length=Math.min(x.lines.length,6);x.memories.unshift({t:fmt(day,minute),text:`${o.name}랑 ${PL[pid].name}에서 얘기함`,imp:+(rnd()*.6).toFixed(1)});x.memories.length=Math.min(x.memories.length,8);x.needs.사회=Math.max(0,x.needs.사회-.2)})}}
+function judge(){const top=[...R].sort((a,b)=>b.lines.length-a.lines.length)[0];
+  push({kind:'judge',text:`판관 ${day}일차 정리. 소문 "${pick(['부동산에서 재개발 얘기가 또 나왔다','시장 횟집 빚 소문이 돈다','섬 밖으로 나간 애가 연락이 없다','카페 사장이 누구랑 싸웠다'])}", 제일 말 많았던 사람 ${top.name}, 내일 사건 ${pick(['장날','정전','비 소식','여객선 결항'])}`,model:'판관'})}
+function tick(){minute+=10;if(minute>=1440){minute=0;day++;festival=false}if(minute===1380)judge();
+  R.forEach(r=>{go(r,plan(r));for(const k in r.needs)r.needs[k]=Math.min(1,r.needs[k]+rnd()*.01);if(r.place==='home'&&minute<420)r.needs.잠=Math.max(0,r.needs.잠-.08)});
+  if(minute%30===0)talk();paintTop();if(sel)renderCard();renderList()}
+function paintTop(){$('#clock').textContent=fmt(day,minute);$('#paused').hidden=speed!==0;$('#weather').textContent=weather+(festival?' · 축제 중':'')}
+
+/* ===== 지도 ===== */
+const cv=$('#map'),cx=cv.getContext('2d');let W=0,H=0,sc=1,ox=0,oy=0;
+function resize(){const b=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=b.width;H=b.height;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);sc=Math.min(W/1000,H/625);ox=(W-1000*sc)/2;oy=(H-625*sc)/2}
+const mapObs=new ResizeObserver(resize);mapObs.observe(cv);
+let rain=Array.from({length:120},()=>[Math.random()*1000,Math.random()*625]);
+let C={},cAt=0;
+function draw(){
+  if(performance.now()-cAt>500){cAt=performance.now();C={sea:css('--sea'),land:css('--land'),road:css('--road'),lot:css('--lot'),lotline:css('--lotline'),green:css('--green'),ink:css('--ink'),muted:css('--muted'),bg:css('--bg'),haiku:css('--haiku'),qwen:css('--qwen'),e4b:css('--e4b'),e2b:css('--e2b'),opus:css('--opus')}}
+  const occ={};for(const r of R)if(!inSchool(r))occ[r.place]=(occ[r.place]||0)+1;
+  cx.clearRect(0,0,W,H);cx.save();cx.translate(ox,oy);cx.scale(sc,sc);
+  cx.fillStyle=C.sea;cx.fillRect(-600,-600,2200,1825);
+  cx.fillStyle=C.land;cx.beginPath();[[0,0],[1000,0],[1000,320],[840,320],[840,410],[600,410],[600,520],[200,520],[200,600],[0,600]].forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.fill();
+  cx.strokeStyle=C.road;cx.lineWidth=16;cx.lineCap='round';cx.beginPath();cx.moveTo(390,8);cx.lineTo(390,512);cx.moveTo(390,170);cx.lineTo(992,170);cx.stroke();
+  for(const p of P){cx.fillStyle=p.kind==='fun'?C.green:C.lot;cx.strokeStyle=C.lotline;cx.lineWidth=1;cx.beginPath();cx.roundRect(p.x,p.y,p.w,p.h,8);cx.fill();cx.stroke();
+    if(p.id==='home'){cx.fillStyle=C.land;for(let i=0;i<35;i++)cx.fillRect(52+(i%7)*45,52+Math.floor(i/7)*46,30,26)}
+    cx.fillStyle=C.muted;cx.font='600 14px "Pretendard Variable",sans-serif';const n=p.id==='home'?0:occ[p.id]||0;cx.fillText(n?`${p.name} ${n}`:p.name,p.x+8,p.y+p.h-8)}
+  if(/태풍|비/.test(weather)){cx.strokeStyle='rgba(90,130,190,.35)';cx.lineWidth=1;cx.beginPath();for(const d of rain){d[1]=(d[1]+(weather==='태풍'?9:5))%625;cx.moveTo(d[0],d[1]);cx.lineTo(d[0]-5,d[1]+12)}cx.stroke()}
+  for(const r of R){r.x+=(r.tx-r.x)*.08;r.y+=(r.ty-r.y)*.08;if(inSchool(r))continue;
+    const rad=r.tier==='haiku'?6.5:r.tier==='qwen'?5.5:4.5;cx.fillStyle=C[r.tier]||'#888';cx.beginPath();cx.arc(r.x,r.y,rad,0,7);cx.fill();
+    if(sel===r.id){cx.strokeStyle=C.ink;cx.lineWidth=2;cx.beginPath();cx.arc(r.x,r.y,rad+5,0,7);cx.stroke();
+      cx.font='700 16px "Pretendard Variable",sans-serif';const w=cx.measureText(r.name).width;cx.fillStyle=C.bg;cx.beginPath();cx.roundRect(r.x+10,r.y-26,w+16,24,6);cx.fill();cx.fillStyle=C.ink;cx.fillText(r.name,r.x+18,r.y-9)}}
+  cx.restore();requestAnimationFrame(draw)}
+const inSchool=r=>r.place==='bus'&&r.age<=18&&minute>=480&&minute<960;
+cv.addEventListener('click',e=>{const b=cv.getBoundingClientRect(),x=(e.clientX-b.left-ox)/sc,y=(e.clientY-b.top-oy)/sc;let best=null,bd=20*20;for(const r of R){if(inSchool(r))continue;const d=(r.x-x)**2+(r.y-y)**2;if(d<bd){bd=d;best=r}}if(best)select(best.id)});
+
+/* ===== 목록·수첩 ===== */
+const where=r=>inSchool(r)?'학교(동네 밖)':r.place==='home'?'집':(PL[r.place]?.name||r.place);
+function renderList(){const q=$('#q').value.trim(),f=$('#tierF').value;
+  const rows=R.filter(r=>(!f||r.tier===f)&&(!q||r.name.includes(q)||r.job.includes(q))).sort((a,b)=>RANK[b.tier]-RANK[a.tier]||b.importance-a.importance);
+  $('#list').innerHTML=rows.map(r=>`<button class="row" data-id="${esc(r.id)}" aria-current="${sel===r.id}"><span class="dot" style="background:var(--${esc(r.tier)})"></span><span class="who">${esc(r.name)} <span class="muted">${esc(r.age)}세 · ${esc(r.job)}</span></span><span class="where muted">${esc(where(r))}</span></button>`).join('')||'<p class="empty" style="padding:0 16px">찾는 주민이 없어.</p>'}
+$('#list').addEventListener('click',e=>{const b=e.target.closest('.row');if(b)select(b.dataset.id)});
+$('#q').addEventListener('input',renderList);$('#tierF').addEventListener('change',renderList);
+function select(id){sel=id;renderCard();renderList();const r=byId[id];
+  $('#pickchip').hidden=!r;if(r)$('#pickname').textContent=r.name;
+  const row=$(`#list .row[data-id="${CSS.escape(id)}"]`),L=$('#list');if(row){const t=row.offsetTop-L.offsetTop;if(t<L.scrollTop||t+row.offsetHeight>L.scrollTop+L.clientHeight)L.scrollTop=t-L.clientHeight/2}}
+function unselect(){sel=null;$('#pickchip').hidden=true;$('#card').innerHTML='<p class="empty">지도에서 점을 누르거나 목록에서 고르면 수첩이 열려.</p>';renderList()}
+$('#card').addEventListener('click',e=>{if(e.target.id==='cardX')unselect()});
+$('#pickgo').addEventListener('click',()=>$('#card').scrollIntoView({behavior:'smooth',block:'start'}));
+const fnav=()=>{$('#fnav').hidden=document.documentElement.scrollHeight<=innerHeight+80};addEventListener('resize',fnav);new ResizeObserver(fnav).observe(document.body);
+$('#toTop').addEventListener('click',()=>scrollTo({top:0,behavior:'smooth'}));$('#toBot').addEventListener('click',()=>scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'}));
+function renderCard(){const r=byId[sel];if(!r)return;
+  const needs=Object.entries(r.needs||{});
+  $('#card').innerHTML=`<div class="cardhead"><h2>${esc(r.name)}</h2><button type="button" class="x" id="cardX">닫기</button></div>
+  <div class="sub"><span class="dot" style="background:var(--${esc(r.tier)})"></span><span class="muted">${esc(TIERS[r.tier]||r.tier)} · 중요도 ${esc(r.importance)}</span></div>
+  ${r.genius?'<p class="muted">동네에선 천재로 소문났는데 연기는 E2B가 하는 중</p>':''}
+  <dl class="kv"><dt>나이</dt><dd>${esc(r.age)}세</dd><dt>직업</dt><dd>${esc(r.job)}</dd><dt>지금</dt><dd>${esc(where(r))}</dd>
+  <dt>성격</dt><dd class="num">개방 ${esc(r.big5?.O)} · 성실 ${esc(r.big5?.C)} · 외향 ${esc(r.big5?.E)} · 친화 ${esc(r.big5?.A)} · 불안 ${esc(r.big5?.N)}</dd></dl>
+  <h3>욕구</h3>${needs.map(([k,v])=>`<div class="need"><span>${esc(k)}</span><b><span class="${v>.7?'hi':''}" style="width:${Math.round(v*100)}%"></span></b><span class="num">${Math.round(v*100)}</span></div>`).join('')}
+  <h3>최근 한 말</h3>${r.lines?.length?`<ul class="lines">${r.lines.map(l=>`<li>${esc(l)}</li>`).join('')}</ul>`:'<p class="muted">아직 아무와도 얘기 안 함</p>'}
+  <h3>기억</h3>${r.memories?.length?`<ul class="lines">${r.memories.map(m=>`<li>${esc(m.t)} ${esc(m.text)}</li>`).join('')}</ul>`:'<p class="muted">아직 기억할 일이 없음</p>'}`}
+
+/* ===== 일지·콘솔 ===== */
+const TALK=/^\[(.+?)\] (.+?): "(.*?)" \/ (.+?): "(.*?)"(?: \(속마음(?: (.+?))?: (.*)\))?$/;
+function evBody(e){const m=e.kind==='talk'&&TALK.exec(e.text);if(!m)return`<span class="txt">${esc(e.text)}</span>`;
+  return`<span class="pl">${esc(m[1])}</span><span class="say"><b>${esc(m[2])}</b> ${esc(m[3])}</span><span class="say"><b>${esc(m[4])}</b> ${esc(m[5])}</span>${m[7]?`<span class="inner">${esc(m[6]||m[2])} 속마음: ${esc(m[7])}</span>`:''}`}
+function renderFeed(){const list=events.filter(e=>filt==='all'||e.kind===filt).slice(-150).reverse();
+  $('#feed').innerHTML=list.length?list.map(e=>`<div class="ev ${esc(e.kind)}"><time class="num">${esc(e.day)}일 ${hm(e.minute)}</time><span>${evBody(e)}${e.model?`<span class="by">${esc(e.model)}</span>`:''}</span></div>`).join(''):'<p class="empty">아직 일어난 일이 없어. 30분마다 만남이 생겨.</p>'}
+document.querySelectorAll('[data-f]').forEach(b=>b.addEventListener('click',()=>{filt=b.dataset.f;document.querySelectorAll('[data-f]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderFeed()}));
+$('#chips').innerHTML=['내일 태풍 와','오늘 저녁 공원에서 축제','비 그쳐'].map(c=>`<button type="button">${c}</button>`).join('');
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b){$('#cmdIn').value=b.textContent;$('#cmdBtn').disabled=false;$('#cmd').requestSubmit()}});
+$('#cmdIn').addEventListener('input',()=>$('#cmdBtn').disabled=!$('#cmdIn').value.trim());
+function godSay(t,res){$('#godlog').insertAdjacentHTML('afterbegin',`<div class="ev god"><time class="num">${day}일 ${hm(minute)}</time><span><span class="txt">${esc(t)}</span><span class="by">${esc(res)}</span></span></div>`)}
+$('#godlog').innerHTML='<p class="empty">명령을 내리면 여기 기록돼.</p>';
+$('#cmd').addEventListener('submit',async e=>{e.preventDefault();const t=$('#cmdIn').value.trim();if(!t)return;$('#cmdIn').value='';$('#cmdBtn').disabled=true;
+  $('#godlog .empty')?.remove();
+  if(live){try{const j=await(await fetch(api()+'/api/god',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})})).json();godSay(t,j.interpreted||'접수됨')}catch{godSay(t,'엔진에 못 보냈어. 엔진이 켜져 있는지 확인해 줘')}return}
+  let out='데모 모드에선 날씨·축제만 알아들어';
+  if(/태풍/.test(t)){weather='태풍';out='태풍. 주민 대부분이 집으로 감'}else if(/비\s*(와|내려)/.test(t)){weather='비';out='비가 내림'}else if(/그쳐|맑/.test(t)){weather='맑음';out='맑음'}else if(/축제/.test(t)){festival=true;out='오늘 17~21시 공원 축제'}
+  paintTop();godSay(t,out);push({kind:'god',text:`${t} → ${out}`,model:''})});
+
+/* ===== 속도·연결 ===== */
+let timer=null;
+const markSpeed=x=>{speed=x;$('#paused').hidden=x!==0;document.querySelectorAll('[data-speed]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.speed===x)))};
+function setSpeed(x){speed=x;markSpeed(x);clearInterval(timer);
+  if(!live&&x>0)timer=setInterval(tick,1000/x);if(live)fetch(api()+'/api/speed',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({x})}).catch(()=>{})}
+document.querySelectorAll('[data-speed]').forEach(b=>b.addEventListener('click',()=>setSpeed(+b.dataset.speed)));
+const api=()=>$('#apiUrl').value.trim().replace(/\/$/,'');
+try{const u=localStorage.getItem('simApi');if(u)$('#apiUrl').value=u}catch{}
+let poll=null,since=0;
+async function pull(){try{
+  const s=await(await fetch(api()+'/api/state')).json();day=s.day;minute=s.minute;weather=s.weather||weather;festival=false;if(s.speed!=null){speed=s.speed;markSpeed(speed)}if(s.talk_queue!=null)$('#cstate').textContent=`엔진 연결됨 · AI 대화 대기 ${s.talk_queue}`+(s.talk_dropped?` · 밀려서 건너뜀 ${s.talk_dropped}`:'');
+  if(s.places){P=s.places;PL=Object.fromEntries(P.map(p=>[p.id,p]))}
+  R=s.residents.map(n=>{const o=byId[n.id];return o?Object.assign(o,n,{tx:n.x,ty:n.y}):Object.assign({},n,{tx:n.x,ty:n.y})});byId=Object.fromEntries(R.map(r=>[r.id,r]));
+  const ev=await(await fetch(api()+'/api/events?since='+since)).json();ev.forEach(e=>{events.push(e);since=Math.max(since,e.n)});if(events.length>400)events.splice(0,events.length-400);
+  paintTop();renderFeed();renderList();if(sel)renderCard()}catch{stopLive('엔진과 연결이 끊김 · 데모 모드',1)}}
+function stopLive(msg,bad){live=false;clearInterval(poll);$('#cdot').className='dot '+(bad?'bad':'demo');$('#cstate').textContent=msg||'데모 모드';$('#connect').textContent='연결';setSpeed(speed||1)}
+$('#connect').addEventListener('click',async()=>{if(live){stopLive();return}
+  $('#cstate').textContent='연결하는 중';$('#connect').disabled=true;
+  try{const r=await fetch(api()+'/api/state',{signal:AbortSignal.timeout(3000)});if(!r.ok)throw 0;try{localStorage.setItem('simApi',api())}catch{}
+    live=true;clearInterval(timer);$('#cdot').className='dot ok';$('#cstate').textContent='엔진 연결됨';$('#connect').textContent='연결 끊기';$('#connBox').open=false;
+    events=[];since=0;R=[];byId={};await pull();poll=setInterval(pull,1000)}
+  catch{stopLive('엔진을 못 찾음 · 데모 모드',1)}finally{$('#connect').disabled=false}});
+
+push({kind:'event',text:'데모 마을 시작. 주민 100명(Haiku 7 · Qwen 18 · E4B 50 · E2B 25), 주인공 자리는 비어 있음',model:''});
+renderList();setSpeed(1);requestAnimationFrame(draw);
+}
+</script>
+</body>
+</html>
